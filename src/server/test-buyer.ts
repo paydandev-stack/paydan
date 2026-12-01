@@ -17,7 +17,7 @@ import { put, record, transaction } from "./db";
 
 type Identity = { id: string; name: string; email: string };
 
-const TEST_DATA_VERSION = 4;
+const TEST_DATA_VERSION = 5;
 const TEST_KINDS = [
   "testProducts",
   "testVendors",
@@ -190,8 +190,8 @@ export async function ensureTestBuyerData(user: Identity) {
       await db.query(
         `INSERT INTO product_review(
           id,product_id,owner_id,reviewer_name,order_id,order_line_id,
-          rating,title,body,status,moderated_at
-        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'published',now())
+          rating,title,body,status,moderated_at,review_scope,verified_purchase
+        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'published',now(),$10,false)
         ON CONFLICT(owner_id,order_line_id) DO NOTHING`,
         [
           `00000000-0000-4000-8000-${String(101 + index).padStart(12, "0")}`,
@@ -203,8 +203,9 @@ export async function ensureTestBuyerData(user: Identity) {
           rating,
           index === 0 ? "A strong sample purchase" : "Useful and as described",
           index === 0
-            ? "This demonstration review shows how verified buyer feedback appears after moderation."
+            ? "This demonstration review shows how buyer feedback appears in the private test catalogue."
             : "A second sample comment helps demonstrate the product rating and moderation workflow.",
+          `test:${user.id}`,
         ],
       );
       await db.query(

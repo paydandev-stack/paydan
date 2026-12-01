@@ -1,11 +1,10 @@
 import type { MetadataRoute } from "next";
-import { publicCatalogSnapshot } from "@/server/public-catalog";
+import { siteUrl } from "@/lib/site-url";
+import { seoSitemapEntries } from "@/server/seo";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const site = (
-    process.env.BETTER_AUTH_URL || "https://www.paydan.store"
-  ).replace(/\/$/, "");
-  const state = await publicCatalogSnapshot();
+  const site = siteUrl();
+  const state = await seoSitemapEntries();
   const staticRoutes = [
     "",
     "/about",

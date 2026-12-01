@@ -23,6 +23,19 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      ...[
+        "/admin/:path*",
+        "/account/:path*",
+        "/dashboard",
+        "/checkout/:path*",
+        "/api/:path*",
+        "/search",
+      ].map((source) => ({
+        source,
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
+      })),
     ];
   },
   images: {

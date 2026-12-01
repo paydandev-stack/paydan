@@ -426,6 +426,7 @@ export type ProductReview = {
   body: string;
   status: ProductReviewStatus;
   verifiedPurchase: boolean;
+  demoReview?: boolean;
   adminResponse?: string;
   createdAt: string;
   updatedAt: string;

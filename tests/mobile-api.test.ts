@@ -196,6 +196,7 @@ beforeAll(async () => {
     "009_assistant_cart_actions.sql",
     "010_reviews_and_multi_remove.sql",
     "011_fulfillment_and_delivery.sql",
+    "012_review_scope.sql",
   ])
     await harness.db.exec(await readFile(`migrations/${file}`, "utf8"));
   const migration = await getMigrations(auth().options);

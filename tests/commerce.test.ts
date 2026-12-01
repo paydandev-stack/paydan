@@ -113,6 +113,7 @@ import {
   reviewsForProduct,
   submitProductReview,
 } from "../src/server/reviews";
+import { seoProductBySlug, seoSitemapEntries } from "../src/server/seo";
 
 const alice = { id: "alice", email: "alice@example.com", name: "Alice" };
 const bob = { id: "bob", email: "bob@example.com", name: "Bob" };
@@ -201,6 +202,7 @@ beforeAll(async () => {
     "009_assistant_cart_actions.sql",
     "010_reviews_and_multi_remove.sql",
     "011_fulfillment_and_delivery.sql",
+    "012_review_scope.sql",
   ])
     await harness.db.exec(await readFile(`migrations/${file}`, "utf8"));
   const migration = await getMigrations(auth().options);
@@ -1006,12 +1008,12 @@ describe("catalog editing persistence", () => {
     });
 
     const freshAdmin = await snapshot(admin, true);
-    expect(freshAdmin.products.find((item) => item.id === product.id)?.name).toBe(
-      "Renamed phone",
-    );
-    expect(freshAdmin.categories.find((item) => item.slug === "phones")?.name).toBe(
-      "Phones & Devices",
-    );
+    expect(
+      freshAdmin.products.find((item) => item.id === product.id)?.name,
+    ).toBe("Renamed phone");
+    expect(
+      freshAdmin.categories.find((item) => item.slug === "phones")?.name,
+    ).toBe("Phones & Devices");
 
     const freshStorefront = await snapshot(null);
     expect(
@@ -1071,12 +1073,15 @@ describe("product deletion safeguards", () => {
 
     expect(await record(database(), "products", draft.id)).toBeUndefined();
     expect(
-      (await database().query("SELECT * FROM inventory WHERE product_id=$1", [
-        draft.id,
-      ])).rows,
+      (
+        await database().query("SELECT * FROM inventory WHERE product_id=$1", [
+          draft.id,
+        ])
+      ).rows,
     ).toHaveLength(0);
-    expect(await record<Record<string, unknown>>(database(), "accounts", alice.id))
-      .toMatchObject({ cart: [], wishlist: [], recentlyViewed: [] });
+    expect(
+      await record<Record<string, unknown>>(database(), "accounts", alice.id),
+    ).toMatchObject({ cart: [], wishlist: [], recentlyViewed: [] });
   });
 
   it("requires a live product to be withdrawn before deletion", async () => {
@@ -1178,6 +1183,99 @@ describe("verified product reviews", () => {
     expect((await reviewsForProduct("p1", null)).reviews).toHaveLength(0);
     await deleteOwnReview(alice, submitted.id);
     expect((await reviewsForProduct("p1", alice)).eligibility).toHaveLength(1);
+  });
+
+  it("lets the test buyer review any private test product without leaking it", async () => {
+    const testBuyer = {
+      id: "test-review-buyer",
+      name: "Test Buyer",
+      email: "buyer@paydan.local",
+    };
+    await put(
+      database(),
+      "testProducts",
+      product.id,
+      { ...product, rating: 0, reviewCount: 0 },
+      testBuyer.id,
+    );
+
+    const before = await reviewsForProduct(product.id, testBuyer);
+    expect(before.reviewMode).toBe("test");
+    expect(before.eligibility).toMatchObject([
+      {
+        orderId: "test-catalog",
+        orderLineId: `test-product:${product.id}`,
+        demo: true,
+      },
+    ]);
+
+    const submitted = await submitProductReview(testBuyer, {
+      productId: product.id,
+      orderId: "test-catalog",
+      orderLineId: `test-product:${product.id}`,
+      rating: 5,
+      title: "Test catalogue feedback",
+      body: "This comment exercises the private demonstration review workflow.",
+    });
+    expect(submitted).toMatchObject({
+      status: "published",
+      verifiedPurchase: false,
+      demoReview: true,
+    });
+
+    const privateResult = await reviewsForProduct(product.id, testBuyer);
+    expect(privateResult.reviews).toHaveLength(1);
+    expect(privateResult.summary).toMatchObject({ count: 1, average: 5 });
+    expect(privateResult.eligibility).toHaveLength(0);
+    expect((await reviewsForProduct(product.id, null)).reviews).toHaveLength(0);
+    expect(
+      (await record<Product>(database(), "products", product.id))?.reviewCount,
+    ).toBe(0);
+    expect(
+      (await record<Product>(database(), "testProducts", product.id))
+        ?.reviewCount,
+    ).toBe(1);
+    expect((await seoProductBySlug(product.slug))?.rating.count).toBe(0);
+
+    await editOwnReview(testBuyer, submitted.id, {
+      rating: 4,
+      title: "Updated test feedback",
+      body: "This edited comment remains inside the private demonstration catalogue.",
+    });
+    const edited = await reviewsForProduct(product.id, testBuyer);
+    expect(edited.reviews[0]).toMatchObject({
+      status: "published",
+      rating: 4,
+      demoReview: true,
+    });
+  });
+});
+
+describe("public SEO catalogue", () => {
+  it("keeps guest metadata price-free and includes every public product", async () => {
+    const detail = await seoProductBySlug(product.slug);
+    expect(detail?.product).not.toHaveProperty("price");
+    expect(detail?.product.variants[0]).not.toHaveProperty("price");
+
+    for (let index = 0; index < 49; index += 1) {
+      await put(database(), "products", `seo-product-${index}`, {
+        ...product,
+        id: `seo-product-${index}`,
+        slug: `seo-product-${index}`,
+        sku: `SEO-${index}`,
+        variants: [
+          {
+            ...product.variants[0],
+            id: `seo-variant-${index}`,
+            sku: `SEO-${index}-1`,
+          },
+        ],
+      });
+    }
+
+    const sitemap = await seoSitemapEntries();
+    expect(sitemap.products).toHaveLength(50);
+    expect(sitemap.products.map((item) => item.slug)).toContain("phone");
   });
 });
 

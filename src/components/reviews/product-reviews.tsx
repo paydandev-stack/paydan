@@ -13,6 +13,7 @@ type EligiblePurchase = {
   productName: string;
   variantLabel?: string;
   deliveredAt: string;
+  demo?: boolean;
 };
 
 type ReviewPayload = {
@@ -25,6 +26,7 @@ type ReviewPayload = {
     distribution: Record<"1" | "2" | "3" | "4" | "5", number>;
   };
   nextCursor: string | null;
+  reviewMode: "production" | "test";
 };
 
 const EMPTY: ReviewPayload = {
@@ -37,6 +39,7 @@ const EMPTY: ReviewPayload = {
     distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
   },
   nextCursor: null,
+  reviewMode: "production",
 };
 
 function Stars({
@@ -148,7 +151,7 @@ export function ProductReviews({
     setBusy(true);
     setMessage("");
     try {
-      await api("/api/reviews", {
+      const created = await api<ProductReview>("/api/reviews", {
         productId,
         orderId: selected.orderId,
         orderLineId: selected.orderLineId,
@@ -161,7 +164,11 @@ export function ProductReviews({
       setRating(5);
       setPurchase("");
       await load();
-      setMessage("Thanks — your review is awaiting moderation.");
+      setMessage(
+        created.demoReview
+          ? "Your demonstration review is now visible in this private test catalogue."
+          : "Thanks — your review is awaiting moderation.",
+      );
     } catch (cause) {
       setMessage((cause as Error).message);
     } finally {
@@ -181,7 +188,11 @@ export function ProductReviews({
       });
       setEditing(null);
       await load();
-      setMessage("Your changes were saved and returned to moderation.");
+      setMessage(
+        data.reviewMode === "test"
+          ? "Your demonstration review was updated."
+          : "Your changes were saved and returned to moderation.",
+      );
     } catch (cause) {
       setMessage((cause as Error).message);
     } finally {
@@ -231,7 +242,12 @@ export function ProductReviews({
         <div className="review-score">
           <strong>{data.summary.average.toFixed(1)}</strong>
           <Stars value={data.summary.average} />
-          <span>{plural(data.summary.count, "verified review")}</span>
+          <span>
+            {plural(
+              data.summary.count,
+              data.reviewMode === "test" ? "demo review" : "verified review",
+            )}
+          </span>
         </div>
         <div className="review-distribution" aria-label="Rating distribution">
           {[5, 4, 3, 2, 1].map((star) => (
@@ -344,9 +360,17 @@ export function ProductReviews({
       {signedIn && data.eligibility.length ? (
         <form className="review-form" onSubmit={submit}>
           <div>
-            <span className="eyebrow">Verified purchase</span>
+            <span className="eyebrow">
+              {data.reviewMode === "test"
+                ? "Private demonstration"
+                : "Verified purchase"}
+            </span>
             <h3>Share your experience</h3>
-            <p>Your review will appear after a quick moderation check.</p>
+            <p>
+              {data.reviewMode === "test"
+                ? "This review is visible only inside the test buyer catalogue."
+                : "Your review will appear after a quick moderation check."}
+            </p>
           </div>
           {data.eligibility.length > 1 ? (
             <label>
@@ -396,7 +420,9 @@ export function ProductReviews({
         </form>
       ) : signedIn ? (
         <p className="review-eligibility">
-          Reviews are available after a paid order has been delivered.
+          {data.reviewMode === "test"
+            ? "You have already reviewed this demonstration product."
+            : "Reviews are available after a paid order has been delivered."}
         </p>
       ) : (
         <p className="review-eligibility">
@@ -414,7 +440,11 @@ export function ProductReviews({
         {!loading && !data.reviews.length ? (
           <div className="empty">
             <h3>No published reviews yet.</h3>
-            <p>Verified buyers can be the first to share their experience.</p>
+            <p>
+              {data.reviewMode === "test"
+                ? "You can be the first to add demonstration feedback for this product."
+                : "Verified buyers can be the first to share their experience."}
+            </p>
           </div>
         ) : null}
         {data.reviews.map((review) => (
@@ -431,7 +461,11 @@ export function ProductReviews({
             <p>{review.body}</p>
             <footer>
               <strong>{review.reviewerName}</strong>
-              {review.verifiedPurchase ? <span>Verified purchase</span> : null}
+              {review.demoReview ? (
+                <span>Demo review</span>
+              ) : review.verifiedPurchase ? (
+                <span>Verified purchase</span>
+              ) : null}
             </footer>
             {review.adminResponse ? (
               <blockquote>
