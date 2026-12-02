@@ -41,6 +41,11 @@ type ProductForm = {
   availability: Availability;
   vendorId: string;
   fulfillmentLocationId: string;
+  shippingClass: NonNullable<Product["shippingProfile"]>["shippingClass"];
+  actualWeightKg: string;
+  lengthCm: string;
+  widthCm: string;
+  heightCm: string;
   status: ProductStatus;
   featured: boolean;
   newArrival: boolean;
@@ -106,6 +111,11 @@ function toForm(
       ? product.vendorId
       : (vendors[0]?.id ?? ""),
     fulfillmentLocationId: product.fulfillmentLocationId ?? "",
+    shippingClass: product.shippingProfile?.shippingClass ?? "standard",
+    actualWeightKg: product.shippingProfile?.actualWeightKg?.toString() ?? "",
+    lengthCm: product.shippingProfile?.lengthCm?.toString() ?? "",
+    widthCm: product.shippingProfile?.widthCm?.toString() ?? "",
+    heightCm: product.shippingProfile?.heightCm?.toString() ?? "",
     status: product.status,
     featured: product.featured,
     newArrival: product.newArrival,
@@ -138,6 +148,11 @@ function blankForm(categorySlug: string, vendorId: string): ProductForm {
     availability: "in_stock",
     vendorId,
     fulfillmentLocationId: "",
+    shippingClass: "standard",
+    actualWeightKg: "",
+    lengthCm: "",
+    widthCm: "",
+    heightCm: "",
     status: "draft",
     featured: false,
     newArrival: false,
@@ -368,6 +383,13 @@ export default function AdminEditProductPage() {
         availability: form.availability,
         vendorId: form.vendorId,
         fulfillmentLocationId: form.fulfillmentLocationId || undefined,
+        shippingProfile: {
+          shippingClass: form.shippingClass,
+          actualWeightKg: parseAmount(form.actualWeightKg) ?? undefined,
+          lengthCm: parseAmount(form.lengthCm) ?? undefined,
+          widthCm: parseAmount(form.widthCm) ?? undefined,
+          heightCm: parseAmount(form.heightCm) ?? undefined,
+        },
         costPrice,
         variants,
         status: form.status,
@@ -621,6 +643,51 @@ export default function AdminEditProductPage() {
                 onChange={(event) => set("specifications", event.target.value)}
                 hint="One per line as Label: Value."
               />
+            </div>
+          </section>
+
+          <section className="admin-card">
+            <h2>Delivery profile</h2>
+            <p>
+              Weight, dimensions and handling class are used by formula-based
+              route rates. Flat state and city rates remain available without
+              them.
+            </p>
+            <div className="form-grid">
+              <SelectField
+                label="Shipping class"
+                value={form.shippingClass}
+                onChange={(value) =>
+                  set("shippingClass", value as ProductForm["shippingClass"])
+                }
+                options={[
+                  ["standard", "Standard"],
+                  ["heavy", "Heavy"],
+                  ["bulky", "Bulky"],
+                  ["fragile", "Fragile"],
+                  ["perishable", "Perishable"],
+                  ["temperature_controlled", "Temperature controlled"],
+                ].map(([value, label]) => ({ value, label }))}
+              />
+              <AdminTextField
+                label="Actual weight (kg)"
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.actualWeightKg}
+                onChange={(event) => set("actualWeightKg", event.target.value)}
+              />
+              {(["lengthCm", "widthCm", "heightCm"] as const).map((field) => (
+                <AdminTextField
+                  key={field}
+                  label={`${field.replace("Cm", "")} (cm)`}
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={form[field]}
+                  onChange={(event) => set(field, event.target.value)}
+                />
+              ))}
             </div>
           </section>
 

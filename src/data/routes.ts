@@ -390,6 +390,12 @@ export const routeManifest: RouteEntry[] = [
     status: "implemented",
   },
   {
+    path: "/admin/settings/delivery-rates",
+    label: "State and city delivery rates",
+    group: "Admin console",
+    status: "implemented",
+  },
+  {
     path: "/admin/settings/payments",
     label: "Payment settings",
     group: "Admin console",

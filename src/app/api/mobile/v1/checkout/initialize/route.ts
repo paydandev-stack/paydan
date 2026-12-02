@@ -4,6 +4,10 @@ import { initialize, quoteCart } from "@/server/payments";
 import { database } from "@/server/db";
 import { isMobileReturnUrl } from "@/server/origins";
 import {
+  deliveryEngineV2Enabled,
+  persistDeliveryQuote,
+} from "@/server/delivery-pricing";
+import {
   mobileBody,
   mobileFailure,
   mobileJson,
@@ -49,21 +53,60 @@ export async function POST(request: Request) {
         landmark: parsed.address.landmark,
         city: parsed.address.city,
         state: parsed.address.state,
+        cityId: parsed.address.cityId,
+        stateCode: parsed.address.stateCode,
         isDefault: parsed.address.isDefault,
       },
       notes: parsed.notes,
       saveAddress: parsed.saveAddress,
       voucherCode: parsed.voucherCode,
       expectedTotal: parsed.expectedTotal,
+      deliveryQuoteId: parsed.deliveryQuoteId,
     });
     if (raw.action === "quote") {
-      const quote = await quoteCart(database(), user, input);
+      const db = database();
+      const quote = await quoteCart(db, user, input);
+      const shipments = "shipments" in quote ? quote.shipments : [];
+      const savedQuote = deliveryEngineV2Enabled()
+        ? await persistDeliveryQuote(db, user, {
+            address: input.address,
+            subtotal: quote.subtotal,
+            deliveryFee: quote.deliveryFee,
+            discount: quote.discount,
+            total: quote.total,
+            items: quote.items.map((item) => ({
+              productId: item.productId,
+              variantId: item.variantId,
+              quantity: item.quantity,
+            })),
+            shipments: shipments.map((shipment) => ({
+              ...shipment,
+              items: shipment.items.map((item) => ({
+                productId: item.productId,
+                variantId: item.variantId,
+                quantity: item.quantity,
+              })),
+            })),
+          })
+        : undefined;
       return mobileJson({
         subtotal: quote.subtotal,
         deliveryFee: quote.deliveryFee,
         discount: quote.discount,
         total: quote.total,
         eta: quote.eta,
+        quoteId: savedQuote?.id,
+        expiresAt: savedQuote?.expiresAt,
+        shipments: shipments.map((shipment) => ({
+          originCity: shipment.originCity,
+          originState: shipment.originState,
+          fee: shipment.fee,
+          eta: shipment.eta,
+          itemCount: shipment.items.reduce(
+            (sum, item) => sum + item.quantity,
+            0,
+          ),
+        })),
       });
     }
     const order = await initialize(user, input, parsed.key, parsed.returnUrl);

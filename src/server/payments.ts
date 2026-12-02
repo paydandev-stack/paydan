@@ -24,8 +24,30 @@ import { isTestBuyer } from "./test-buyer";
 import { isPurchasableVariant } from "@/lib/catalog-visibility";
 import { enqueueNotification } from "./notifications";
 import { proximityLabel, vendorLocations } from "@/lib/fulfillment";
+import {
+  assertDeliveryQuote,
+  consumeDeliveryQuote,
+  deliveryEngineV2Enabled,
+  deliveryMatchToShipment,
+  resolveDeliveryRate,
+} from "./delivery-pricing";
 
 type Input = ReturnType<typeof checkout.parse>;
+type QuotedShipment = {
+  vendorId: string;
+  fulfillmentLocationId?: string;
+  originCity?: string;
+  originState?: string;
+  fee: number;
+  eta: string;
+  items: OrderItem[];
+  vendorCost?: number;
+  rateId?: string;
+  rateCardId?: string;
+  rateCardVersion?: number;
+  serviceLevel?: string;
+  shippingClass?: string;
+};
 export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
   if (isTestBuyer(user))
     throw new HttpError(
@@ -36,6 +58,7 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
   const acc = await account(db, user);
   if (!acc.cart.length) throw new HttpError(409, "Your cart is empty.");
   const items: OrderItem[] = [];
+  const productsById = new Map<string, Product>();
   let subtotal = 0;
   for (const line of acc.cart) {
     const product = await record<Product>(db, "products", line.productId, true);
@@ -67,6 +90,7 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
       line.quantity > 99
     )
       throw new HttpError(400, "Invalid cart quantity.");
+    productsById.set(product.id, product);
     const inventory = await db.query(
       `SELECT available,fulfillment_location_id
        FROM inventory
@@ -77,7 +101,7 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
     const locations = vendor
       ? vendorLocations(vendor).filter((location) => location.active)
       : [];
-    const stocked = inventory.rows
+    const stockedCandidates = inventory.rows
       .map((row) => ({
         row,
         location:
@@ -87,26 +111,63 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
           locations.find((location) => location.isPrimary) ||
           locations[0],
       }))
-      .filter((entry) => entry.location)
-      .sort((left, right) => {
-        const rank = (entry: typeof left) => {
-          const proximity = proximityLabel(entry.location!, input.address);
-          return proximity === "same-city"
-            ? 0
-            : proximity === "same-state"
-              ? 1
-              : 2;
-        };
-        return (
-          rank(left) - rank(right) ||
-          Number(right.row.available) - Number(left.row.available)
-        );
-      });
-    const selectedStock = stocked[0];
+      .filter(
+        (
+          entry,
+        ): entry is typeof entry & {
+          location: NonNullable<typeof entry.location>;
+        } => Boolean(entry.location),
+      );
+    const stockedWithRates = deliveryEngineV2Enabled()
+      ? await Promise.all(
+          stockedCandidates.map(async (entry) => ({
+            ...entry,
+            deliveryRate: await resolveDeliveryRate(db, {
+              vendorId: product.vendorId,
+              location: entry.location,
+              destination: input.address,
+              products: [{ product, quantity: line.quantity }],
+            }),
+          })),
+        )
+      : stockedCandidates.map((entry) => ({ ...entry, deliveryRate: null }));
+    const stocked = stockedWithRates.sort((left, right) => {
+      if (deliveryEngineV2Enabled()) {
+        if (left.deliveryRate && !right.deliveryRate) return -1;
+        if (!left.deliveryRate && right.deliveryRate) return 1;
+        if (left.deliveryRate && right.deliveryRate) {
+          const priceDifference =
+            left.deliveryRate.customerFeeKobo -
+            right.deliveryRate.customerFeeKobo;
+          if (priceDifference) return priceDifference;
+          const timeDifference =
+            left.deliveryRate.transitDaysMax -
+            right.deliveryRate.transitDaysMax;
+          if (timeDifference) return timeDifference;
+        }
+      }
+      const rank = (entry: typeof left) => {
+        const proximity = proximityLabel(entry.location, input.address);
+        return proximity === "same-city"
+          ? 0
+          : proximity === "same-state"
+            ? 1
+            : 2;
+      };
+      return (
+        rank(left) - rank(right) ||
+        Number(right.row.available) - Number(left.row.available)
+      );
+    });
+    const selectedStock = deliveryEngineV2Enabled()
+      ? stocked.find((entry) => entry.deliveryRate)
+      : stocked[0];
     if (!selectedStock)
       throw new HttpError(
         409,
-        `${product.name} has insufficient confirmed stock. Reduce the quantity or request sourcing.`,
+        stockedCandidates.length && deliveryEngineV2Enabled()
+          ? `Delivery from the available ${product.name} location to ${input.address.city}, ${input.address.state} needs a quotation before payment.`
+          : `${product.name} has insufficient confirmed stock. Reduce the quantity or request sourcing.`,
       );
     subtotal += kobo(variant.price) * line.quantity;
     items.push({
@@ -123,15 +184,15 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
       vendorId: product.vendorId,
       categorySlug: product.categorySlug,
       fulfillmentLocationId: selectedStock.row.fulfillment_location_id,
-      fulfillmentCity: selectedStock.location!.city,
-      fulfillmentState: selectedStock.location!.state,
+      fulfillmentCity: selectedStock.location.city,
+      fulfillmentState: selectedStock.location.state,
       fulfillmentDispatchLeadTimeDays:
-        selectedStock.location!.dispatchLeadTimeDays,
+        selectedStock.location.dispatchLeadTimeDays,
     });
   }
   const zones = await records<ShippingZone>(db, "shippingZones");
   const zone = zones.find((z) => z.state === input.address.state && z.active);
-  if (!zone)
+  if (!deliveryEngineV2Enabled() && !zone)
     throw new HttpError(
       409,
       "Delivery to this state needs a quotation before payment.",
@@ -214,42 +275,79 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
     "SELECT id,label,fee,transit_days_min,transit_days_max FROM delivery_band WHERE active=true",
   );
   const bandById = new Map(bands.rows.map((band) => [band.id, band]));
-  const shipments = locationGroups.map((group) => {
-    const first = group[0];
-    const proximity = proximityLabel(
-      {
-        city: first.fulfillmentCity || "",
-        state: first.fulfillmentState || "",
-      },
-      input.address,
-    );
-    const bandId = proximity.replace("-", "_");
-    const band = bandById.get(bandId);
-    if (bands.rows.length && !band)
-      throw new HttpError(
-        409,
-        `Delivery pricing for ${proximity.replace("-", " ")} shipments needs a quotation.`,
+  const shipments: QuotedShipment[] = await Promise.all(
+    locationGroups.map(async (group) => {
+      const first = group[0];
+      const dispatchDays = Math.max(
+        0,
+        ...group.map((item) => item.fulfillmentDispatchLeadTimeDays ?? 0),
       );
-    const dispatchDays = Math.max(
-      0,
-      ...group.map((item) => item.fulfillmentDispatchLeadTimeDays ?? 0),
-    );
-    return {
-      vendorId: first.vendorId,
-      fulfillmentLocationId: first.fulfillmentLocationId,
-      originCity: first.fulfillmentCity,
-      originState: first.fulfillmentState,
-      fee: band ? Number(band.fee) : 0,
-      eta: band
-        ? `${dispatchDays + Number(band.transit_days_min)}–${dispatchDays + Number(band.transit_days_max)} days`
-        : zone.eta,
-      items: group,
-    };
-  });
+      if (deliveryEngineV2Enabled()) {
+        const vendor = await record<Vendor>(db, "vendors", first.vendorId);
+        const location = vendor
+          ? vendorLocations(vendor).find(
+              (candidate) => candidate.id === first.fulfillmentLocationId,
+            )
+          : undefined;
+        if (!location)
+          throw new HttpError(
+            409,
+            "A fulfilment location is no longer available.",
+          );
+        const match = await resolveDeliveryRate(db, {
+          vendorId: first.vendorId,
+          location,
+          destination: input.address,
+          products: group.map((item) => ({
+            product: productsById.get(item.productId)!,
+            quantity: item.quantity,
+          })),
+        });
+        if (!match)
+          throw new HttpError(
+            409,
+            `Delivery from ${location.label} to ${input.address.city}, ${input.address.state} needs a manual quotation before payment.`,
+          );
+        return {
+          vendorId: first.vendorId,
+          fulfillmentLocationId: first.fulfillmentLocationId,
+          originCity: first.fulfillmentCity,
+          originState: first.fulfillmentState,
+          ...deliveryMatchToShipment(match, dispatchDays),
+          items: group,
+        };
+      }
+      const proximity = proximityLabel(
+        {
+          city: first.fulfillmentCity || "",
+          state: first.fulfillmentState || "",
+        },
+        input.address,
+      );
+      const bandId = proximity.replace("-", "_");
+      const band = bandById.get(bandId);
+      if (bands.rows.length && !band)
+        throw new HttpError(
+          409,
+          `Delivery pricing for ${proximity.replace("-", " ")} shipments needs a quotation.`,
+        );
+      return {
+        vendorId: first.vendorId,
+        fulfillmentLocationId: first.fulfillmentLocationId,
+        originCity: first.fulfillmentCity,
+        originState: first.fulfillmentState,
+        fee: band ? Number(band.fee) : 0,
+        eta: band
+          ? `${dispatchDays + Number(band.transit_days_min)}–${dispatchDays + Number(band.transit_days_max)} days`
+          : zone!.eta,
+        items: group,
+      };
+    }),
+  );
   const deliveryFee = kobo(
-    bands.rows.length
+    deliveryEngineV2Enabled() || bands.rows.length
       ? shipments.reduce((sum, shipment) => sum + shipment.fee, 0)
-      : zone.fee,
+      : zone!.fee,
   );
   const total = subtotal + deliveryFee - discount;
   if (!Number.isSafeInteger(total) || total <= 0)
@@ -261,7 +359,9 @@ export async function quoteCart(db: Queryable, user: Viewer, input: Input) {
     discount: naira(discount),
     total: naira(total),
     amountKobo: total,
-    eta: zone.eta,
+    eta: deliveryEngineV2Enabled()
+      ? [...new Set(shipments.map((shipment) => shipment.eta))].join(" · ")
+      : zone!.eta,
     shipments,
   };
 }
@@ -324,6 +424,31 @@ export async function initialize(
         409,
         "Prices or delivery changed. Review the updated total before paying.",
       );
+    if (deliveryEngineV2Enabled()) {
+      if (!input.deliveryQuoteId)
+        throw new HttpError(
+          409,
+          "Review the delivery quote again before payment.",
+        );
+      const currentShipments = "shipments" in quote ? quote.shipments : [];
+      await assertDeliveryQuote(db, user, input.deliveryQuoteId, {
+        address: input.address,
+        total: quote.total,
+        items: quote.items.map((item) => ({
+          productId: item.productId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+        })),
+        shipments: currentShipments.map((shipment) => ({
+          ...shipment,
+          items: shipment.items.map((item) => ({
+            productId: item.productId,
+            variantId: item.variantId,
+            quantity: item.quantity,
+          })),
+        })),
+      });
+    }
     const id = randomUUID();
     const reference = `PD-${randomUUID()}`;
     const groups = Object.groupBy(
@@ -371,6 +496,11 @@ export async function initialize(
           originCity: shipment?.originCity,
           originState: shipment?.originState,
           deliveryFee: shipment?.fee,
+          deliveryRateId: shipment?.rateId,
+          deliveryRateCardId: shipment?.rateCardId,
+          deliveryRateCardVersion: shipment?.rateCardVersion,
+          deliveryServiceLevel: shipment?.serviceLevel,
+          deliveryVendorCost: shipment?.vendorCost,
         };
       }),
       timeline: [
@@ -378,6 +508,7 @@ export async function initialize(
       ],
       notes: input.notes,
       trackingCode: randomUUID(),
+      deliveryQuoteId: input.deliveryQuoteId,
     };
     const cart = (await account(db, user)).cart;
     for (const line of cart) {
@@ -426,6 +557,8 @@ export async function initialize(
       "INSERT INTO command_receipt(owner_id,key,digest,result) VALUES($1,$2,'checkout',$3)",
       [user.id, `checkout:${key}`, JSON.stringify(value)],
     );
+    if (deliveryEngineV2Enabled() && input.deliveryQuoteId)
+      await consumeDeliveryQuote(db, input.deliveryQuoteId);
     const acc = await account(db, user);
     if (input.saveAddress) acc.addresses.push(value.address);
     acc.lastOrderId = id;

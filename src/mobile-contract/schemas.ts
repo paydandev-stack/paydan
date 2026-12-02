@@ -93,6 +93,8 @@ export const addressSchema = z.object({
   landmark: z.string().trim().max(5000).optional(),
   city: z.string().trim().min(1).max(200),
   state: z.string().trim().min(1).max(200),
+  cityId: id.optional(),
+  stateCode: id.optional(),
   isDefault: z.boolean().optional(),
 });
 
@@ -138,6 +140,7 @@ export const checkoutInitSchema = z.object({
   saveAddress: z.boolean().default(false),
   voucherCode: z.string().max(40).default(""),
   expectedTotal: money.optional(),
+  deliveryQuoteId: uuid.optional(),
   /** Client-generated idempotency key (uuid). Replays return the original order. */
   key: uuid,
   /** Deep-link return URL for the Paystack redirect; must be allowlisted server-side. */

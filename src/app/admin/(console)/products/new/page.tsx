@@ -37,6 +37,11 @@ type ProductForm = {
   availability: Availability;
   vendorId: string;
   fulfillmentLocationId: string;
+  shippingClass: NonNullable<Product["shippingProfile"]>["shippingClass"];
+  actualWeightKg: string;
+  lengthCm: string;
+  widthCm: string;
+  heightCm: string;
   status: ProductStatus;
   featured: boolean;
   newArrival: boolean;
@@ -149,6 +154,11 @@ export default function AdminNewProductPage() {
     availability: "in_stock",
     vendorId: state.vendors[0]?.id ?? "",
     fulfillmentLocationId: "",
+    shippingClass: "standard",
+    actualWeightKg: "",
+    lengthCm: "",
+    widthCm: "",
+    heightCm: "",
     status: "draft",
     featured: false,
     newArrival: false,
@@ -269,6 +279,13 @@ export default function AdminNewProductPage() {
         availability: form.availability,
         vendorId: form.vendorId,
         fulfillmentLocationId: form.fulfillmentLocationId || undefined,
+        shippingProfile: {
+          shippingClass: form.shippingClass,
+          actualWeightKg: parseAmount(form.actualWeightKg) ?? undefined,
+          lengthCm: parseAmount(form.lengthCm) ?? undefined,
+          widthCm: parseAmount(form.widthCm) ?? undefined,
+          heightCm: parseAmount(form.heightCm) ?? undefined,
+        },
         costPrice,
         variants,
         status: form.status,
@@ -490,6 +507,50 @@ export default function AdminNewProductPage() {
                 onChange={(event) => set("specifications", event.target.value)}
                 hint="One per line as Label: Value."
               />
+            </div>
+          </section>
+
+          <section className="admin-card">
+            <h2>Delivery profile</h2>
+            <p>
+              These values support weight and handling-aware delivery pricing.
+              Leave dimensions blank when flat route pricing is sufficient.
+            </p>
+            <div className="form-grid">
+              <SelectField
+                label="Shipping class"
+                value={form.shippingClass}
+                onChange={(value) =>
+                  set("shippingClass", value as ProductForm["shippingClass"])
+                }
+                options={[
+                  ["standard", "Standard"],
+                  ["heavy", "Heavy"],
+                  ["bulky", "Bulky"],
+                  ["fragile", "Fragile"],
+                  ["perishable", "Perishable"],
+                  ["temperature_controlled", "Temperature controlled"],
+                ].map(([value, label]) => ({ value, label }))}
+              />
+              <AdminTextField
+                label="Actual weight (kg)"
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.actualWeightKg}
+                onChange={(event) => set("actualWeightKg", event.target.value)}
+              />
+              {(["lengthCm", "widthCm", "heightCm"] as const).map((field) => (
+                <AdminTextField
+                  key={field}
+                  label={`${field.replace("Cm", "")} (cm)`}
+                  type="number"
+                  min={0}
+                  step="0.1"
+                  value={form[field]}
+                  onChange={(event) => set(field, event.target.value)}
+                />
+              ))}
             </div>
           </section>
 

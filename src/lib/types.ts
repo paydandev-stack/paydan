@@ -46,6 +46,22 @@ export type Product = {
     dispatchLeadTimeDays: number;
     pickupAvailable: boolean;
   };
+  shippingProfile?: {
+    actualWeightKg?: number;
+    lengthCm?: number;
+    widthCm?: number;
+    heightCm?: number;
+    shippingClass:
+      | "standard"
+      | "heavy"
+      | "bulky"
+      | "fragile"
+      | "perishable"
+      | "temperature_controlled";
+    requiresColdChain?: boolean;
+    fragile?: boolean;
+    oversized?: boolean;
+  };
   /** Internal only — never rendered on customer pages. */
   costPrice: Money;
   variants: ProductVariant[];
@@ -91,6 +107,8 @@ export type VendorFulfillmentLocation = {
   address: string;
   city: string;
   state: string;
+  cityId?: string;
+  stateCode?: string;
   latitude?: number;
   longitude?: number;
   isPrimary: boolean;
@@ -128,6 +146,8 @@ export type Address = {
   landmark?: string;
   city: string;
   state: string;
+  cityId?: string;
+  stateCode?: string;
   isDefault: boolean;
 };
 
@@ -209,6 +229,11 @@ export type VendorSubOrder = {
   originCity?: string;
   originState?: string;
   deliveryFee?: Money;
+  deliveryRateId?: string;
+  deliveryRateCardId?: string;
+  deliveryRateCardVersion?: number;
+  deliveryServiceLevel?: string;
+  deliveryVendorCost?: Money;
 };
 
 export type TimelineEvent = {
@@ -227,6 +252,8 @@ export type CustomerShipment = {
   originCity?: string;
   originState?: string;
   deliveryFee?: Money;
+  deliveryRateId?: string;
+  deliveryServiceLevel?: string;
 };
 
 export type Order = {
@@ -252,6 +279,71 @@ export type Order = {
   timeline: TimelineEvent[];
   notes: string;
   trackingCode: string;
+  deliveryQuoteId?: string;
+};
+
+export type GeographyState = {
+  code: string;
+  name: string;
+  active: boolean;
+};
+
+export type GeographyCity = {
+  id: string;
+  stateCode: string;
+  name: string;
+  aliases: string[];
+  isRemote: boolean;
+  active: boolean;
+};
+
+export type DeliveryRateCardScope =
+  "global" | "vendor" | "fulfillment_location";
+export type DeliveryRateCardStatus = "draft" | "published" | "archived";
+
+export type DeliveryRateCard = {
+  id: string;
+  code: string;
+  name: string;
+  scope: DeliveryRateCardScope;
+  vendorId?: string;
+  fulfillmentLocationId?: string;
+  currency: "NGN";
+  status: DeliveryRateCardStatus;
+  version: number;
+  effectiveFrom?: string;
+  effectiveUntil?: string;
+  source: "manual" | "spreadsheet" | "inherited" | "migration";
+  createdBy: string;
+  approvedBy?: string;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type DeliveryRouteRate = {
+  id: string;
+  rateCardId: string;
+  originStateCode?: string;
+  originCityId?: string;
+  destinationStateCode: string;
+  destinationCityId?: string;
+  serviceLevel: string;
+  shippingClass: string;
+  pricingMode: "flat" | "formula";
+  vendorCostKobo: number;
+  customerFeeKobo: number;
+  baseFeeKobo: number;
+  includedWeightGrams: number;
+  additionalKgFeeKobo: number;
+  minimumFeeKobo?: number;
+  maximumFeeKobo?: number;
+  remoteSurchargeKobo: number;
+  transitDaysMin: number;
+  transitDaysMax: number;
+  active: boolean;
+  effectiveFrom?: string;
+  effectiveUntil?: string;
 };
 
 export type SourcingStatus =

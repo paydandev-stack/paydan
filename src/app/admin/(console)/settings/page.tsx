@@ -68,6 +68,12 @@ export default function AdminSettingsPage() {
           hint="Fees and estimates by state, read by the checkout delivery calculation."
         />
         <SettingsLink
+          href="/admin/settings/delivery-rates"
+          title="Delivery rate cards"
+          summary="State and city routes · vendor-specific versions"
+          hint="Manual route pricing, spreadsheet imports and controlled publishing for each dispatch location."
+        />
+        <SettingsLink
           href="/admin/settings/payments"
           title="Payments"
           summary={`Paystack ${paystackLabels[settings.paystackStatus].toLowerCase()} · bank transfer ${

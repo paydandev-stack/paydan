@@ -34,6 +34,8 @@ export const address = z.object({
   landmark: text.optional(),
   city: short,
   state: short,
+  cityId: id.optional(),
+  stateCode: id.optional(),
   isDefault: z.boolean().optional(),
 });
 export const availability = z.enum([
@@ -65,6 +67,25 @@ export const product = z.object({
   availability,
   vendorId: id,
   fulfillmentLocationId: id.optional(),
+  shippingProfile: z
+    .object({
+      actualWeightKg: z.number().finite().min(0).max(100000).optional(),
+      lengthCm: z.number().finite().min(0).max(100000).optional(),
+      widthCm: z.number().finite().min(0).max(100000).optional(),
+      heightCm: z.number().finite().min(0).max(100000).optional(),
+      shippingClass: z.enum([
+        "standard",
+        "heavy",
+        "bulky",
+        "fragile",
+        "perishable",
+        "temperature_controlled",
+      ]),
+      requiresColdChain: z.boolean().optional(),
+      fragile: z.boolean().optional(),
+      oversized: z.boolean().optional(),
+    })
+    .optional(),
   costPrice: amount,
   variants: z
     .array(
@@ -129,6 +150,8 @@ export const vendor = z.object({
         address: text,
         city: short,
         state: short,
+        cityId: id.optional(),
+        stateCode: id.optional(),
         latitude: z.number().finite().min(-90).max(90).optional(),
         longitude: z.number().finite().min(-180).max(180).optional(),
         isPrimary: z.boolean(),
@@ -242,6 +265,7 @@ export const quote = z.object({
 });
 export const checkout = z.object({
   orderId: id.optional(),
+  deliveryQuoteId: id.optional(),
   customerName: short,
   email: z.email(),
   phone: short,

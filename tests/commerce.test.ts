@@ -114,6 +114,11 @@ import {
   submitProductReview,
 } from "../src/server/reviews";
 import { seoProductBySlug, seoSitemapEntries } from "../src/server/seo";
+import {
+  assertDeliveryQuote,
+  persistDeliveryQuote,
+  resolveDeliveryRate,
+} from "../src/server/delivery-pricing";
 
 const alice = { id: "alice", email: "alice@example.com", name: "Alice" };
 const bob = { id: "bob", email: "bob@example.com", name: "Bob" };
@@ -203,6 +208,7 @@ beforeAll(async () => {
     "010_reviews_and_multi_remove.sql",
     "011_fulfillment_and_delivery.sql",
     "012_review_scope.sql",
+    "013_delivery_pricing_v2.sql",
   ])
     await harness.db.exec(await readFile(`migrations/${file}`, "utf8"));
   const migration = await getMigrations(auth().options);
@@ -211,7 +217,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   harness.sentMail = [];
   await harness.db.exec(
-    "TRUNCATE commerce_record,catalog_sku,command_receipt,payment,webhook_event,mail_outbox,rate_bucket,media,refund,inventory,inventory_reservation,assistant_proposal,email_webhook_event,email_suppression,worker_run,notification,support_message,support_thread,product_review,vendor_fulfillment_location,delivery_band",
+    "TRUNCATE delivery_quote,delivery_rate_import,delivery_route_rate,delivery_rate_card,commerce_record,catalog_sku,command_receipt,payment,webhook_event,mail_outbox,rate_bucket,media,refund,inventory,inventory_reservation,assistant_proposal,email_webhook_event,email_suppression,worker_run,notification,support_message,support_thread,product_review,vendor_fulfillment_location,delivery_band",
   );
   await put(database(), "products", product.id, product);
   await put(database(), "categories", "phones", {
@@ -1304,6 +1310,127 @@ describe("delivery infrastructure", () => {
       [input.eventKey],
     );
     expect(result.rows[0].count).toBe(1);
+  });
+  it("selects the most specific location and city delivery rate", async () => {
+    const db = database();
+    await db.query(
+      `INSERT INTO delivery_rate_card(
+        id,code,name,scope,vendor_id,fulfillment_location_id,status,created_by
+      ) VALUES
+        ('global-card','GLOBAL','Global','global',null,null,'published','test'),
+        ('vendor-card','VENDOR','Vendor','vendor',$1,null,'published','test'),
+        ('location-card','LOCATION','Location','fulfillment_location',$1,$2,'published','test')`,
+      [product.vendorId, "supplier-secret-primary"],
+    );
+    await db.query(
+      `INSERT INTO delivery_route_rate(
+        id,rate_card_id,destination_state_code,destination_city_id,
+        customer_fee_kobo,transit_days_min,transit_days_max
+      ) VALUES
+        ('global-rate','global-card','lagos',null,900000,3,5),
+        ('vendor-rate','vendor-card','lagos',null,700000,2,4),
+        ('location-rate','location-card','lagos','lagos-ikeja',450000,1,2)`,
+    );
+    const match = await resolveDeliveryRate(db, {
+      vendorId: product.vendorId,
+      location: {
+        id: "supplier-secret-primary",
+        vendorId: product.vendorId,
+        label: "Ikeja warehouse",
+        address: "1 Warehouse Road",
+        city: "Ikeja",
+        state: "Lagos",
+        cityId: "lagos-ikeja",
+        stateCode: "lagos",
+        isPrimary: true,
+        active: true,
+        pickupAvailable: false,
+        dispatchLeadTimeDays: 1,
+      },
+      destination: input.address,
+      products: [{ product, quantity: 1 }],
+    });
+    expect(match).toMatchObject({
+      rateId: "location-rate",
+      rateCardScope: "fulfillment_location",
+      customerFeeKobo: 450000,
+    });
+  });
+  it("returns no automatic price when a delivery route is uncovered", async () => {
+    const match = await resolveDeliveryRate(database(), {
+      vendorId: product.vendorId,
+      location: {
+        id: "supplier-secret-primary",
+        vendorId: product.vendorId,
+        label: "Ikeja warehouse",
+        address: "1 Warehouse Road",
+        city: "Ikeja",
+        state: "Lagos",
+        isPrimary: true,
+        active: true,
+        pickupAvailable: false,
+        dispatchLeadTimeDays: 1,
+      },
+      destination: { ...input.address, city: "Ibadan", state: "Oyo" },
+      products: [{ product, quantity: 1 }],
+    });
+    expect(match).toBeNull();
+  });
+  it("locks delivery quotes to the owner, cart and expiry time", async () => {
+    const shipment = {
+      vendorId: product.vendorId,
+      fulfillmentLocationId: "supplier-secret-primary",
+      rateId: "rate-1",
+      rateCardId: "card-1",
+      rateCardVersion: 1,
+      serviceLevel: "standard",
+      fee: 50,
+      eta: "1–2 days",
+      items: [{ productId: product.id, variantId: "v1", quantity: 1 }],
+    };
+    const saved = await persistDeliveryQuote(database(), alice, {
+      address: input.address,
+      subtotal: 1000,
+      deliveryFee: 50,
+      discount: 0,
+      total: 1050,
+      items: [{ productId: product.id, variantId: "v1", quantity: 1 }],
+      shipments: [shipment],
+    });
+    await expect(
+      assertDeliveryQuote(database(), alice, saved.id, {
+        address: input.address,
+        total: 1050,
+        items: [{ productId: product.id, variantId: "v1", quantity: 1 }],
+        shipments: [shipment],
+      }),
+    ).resolves.toBeTruthy();
+    await expect(
+      assertDeliveryQuote(database(), alice, saved.id, {
+        address: input.address,
+        total: 1050,
+        items: [{ productId: product.id, variantId: "v1", quantity: 1 }],
+        shipments: [{ ...shipment, rateCardVersion: 2 }],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      assertDeliveryQuote(database(), alice, saved.id, {
+        address: input.address,
+        total: 1050,
+        items: [{ productId: product.id, variantId: "v1", quantity: 2 }],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    await database().query(
+      "UPDATE delivery_quote SET expires_at=now()-interval '1 minute' WHERE id=$1",
+      [saved.id],
+    );
+    await expect(
+      assertDeliveryQuote(database(), alice, saved.id, {
+        address: input.address,
+        total: 1050,
+        items: [{ productId: product.id, variantId: "v1", quantity: 1 }],
+      }),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });
 

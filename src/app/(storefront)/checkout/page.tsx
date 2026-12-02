@@ -11,13 +11,29 @@ type Quote = {
   discount: number;
   total: number;
   eta: string;
+  quoteId?: string;
+  expiresAt?: string;
+  shipments: Array<{
+    vendorId: string;
+    originCity?: string;
+    originState?: string;
+    fee: number;
+    eta: string;
+    itemCount: number;
+  }>;
 };
+type GeographyState = { code: string; name: string };
+type GeographyCity = { id: string; stateCode: string; name: string };
 export default function Checkout() {
   const { state, hydrated } = useDemo();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [geography, setGeography] = useState<{
+    states: GeographyState[];
+    cities: GeographyCity[];
+  }>({ states: [], cities: [] });
   const key = useRef("");
   const [sourceId, setSourceId] = useState("");
   useEffect(() => {
@@ -35,11 +51,18 @@ export default function Checkout() {
       landmark: "",
       city: "",
       state: "Lagos",
+      stateCode: "lagos",
+      cityId: "",
     },
     notes: "",
     saveAddress: true,
     voucherCode: "",
   });
+  useEffect(() => {
+    api<{ states: GeographyState[]; cities: GeographyCity[] }>("/api/geography")
+      .then(setGeography)
+      .catch(() => undefined);
+  }, []);
   const initialized = useRef(false);
   useEffect(() => {
     if (!hydrated || !state.customerSession || initialized.current) return;
@@ -60,6 +83,8 @@ export default function Checkout() {
             landmark: address.landmark ?? "",
             city: address.city,
             state: address.state,
+            cityId: address.cityId ?? "",
+            stateCode: address.stateCode ?? "",
           }
         : { ...f.address, recipient: state.customerSession!.name },
     }));
@@ -165,6 +190,7 @@ export default function Checkout() {
           ...form,
           orderId: sourceId || undefined,
           expectedTotal: quote.total,
+          deliveryQuoteId: quote.quoteId,
         },
         key: key.current,
       });
@@ -210,6 +236,8 @@ export default function Checkout() {
                             landmark: a.landmark ?? "",
                             city: a.city,
                             state: a.state,
+                            cityId: a.cityId ?? "",
+                            stateCode: a.stateCode ?? "",
                           },
                           phone: a.phone,
                         });
@@ -260,32 +288,66 @@ export default function Checkout() {
                     <input
                       required={field !== "landmark"}
                       maxLength={200}
+                      list={field === "city" ? "delivery-cities" : undefined}
                       value={form.address[field]}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const city = geography.cities.find(
+                          (candidate) =>
+                            candidate.stateCode === form.address.stateCode &&
+                            candidate.name.toLowerCase() ===
+                              e.target.value.trim().toLowerCase(),
+                        );
                         setForm({
                           ...form,
-                          address: { ...form.address, [field]: e.target.value },
-                        })
-                      }
+                          address: {
+                            ...form.address,
+                            [field]: e.target.value,
+                            ...(field === "city"
+                              ? { cityId: city?.id ?? "" }
+                              : {}),
+                          },
+                        });
+                      }}
                     />
                   </label>
                 ))}
                 <label>
                   State
                   <select
-                    value={form.address.state}
-                    onChange={(e) =>
+                    value={form.address.stateCode || form.address.state}
+                    onChange={(e) => {
+                      const selected = geography.states.find(
+                        (state) => state.code === e.target.value,
+                      );
                       setForm({
                         ...form,
-                        address: { ...form.address, state: e.target.value },
-                      })
-                    }
+                        address: {
+                          ...form.address,
+                          state: selected?.name ?? e.target.value,
+                          stateCode: selected?.code ?? "",
+                          city: "",
+                          cityId: "",
+                        },
+                      });
+                    }}
                   >
-                    {nigerianStates.map((s) => (
-                      <option key={s}>{s}</option>
+                    {(geography.states.length
+                      ? geography.states
+                      : nigerianStates.map((name) => ({ code: name, name }))
+                    ).map((state) => (
+                      <option key={state.code} value={state.code}>
+                        {state.name}
+                      </option>
                     ))}
                   </select>
                 </label>
+                <datalist id="delivery-cities">
+                  {geography.cities
+                    .filter((city) => city.stateCode === form.address.stateCode)
+                    .map((city) => (
+                      <option key={city.id} value={city.name} />
+                    ))}
+                </datalist>
                 <label>
                   Promotion code (optional)
                   <input
@@ -337,6 +399,22 @@ export default function Checkout() {
                 {form.address.street}, {form.address.city}, {form.address.state}
               </p>
               <p>Delivery estimate: {quote?.eta}</p>
+              {quote && quote.shipments.length > 0 && (
+                <div className="review-notice">
+                  <strong>Delivery is priced per dispatch location</strong>
+                  {quote.shipments.map((shipment, index) => (
+                    <p key={`${shipment.vendorId}:${index}`}>
+                      {shipment.itemCount} item
+                      {shipment.itemCount === 1 ? "" : "s"} from{" "}
+                      {shipment.originCity}
+                      {shipment.originState
+                        ? `, ${shipment.originState}`
+                        : ""}{" "}
+                      — {money(shipment.fee)} · {shipment.eta}
+                    </p>
+                  ))}
+                </div>
+              )}
               <div className="review-notice">
                 <strong>Secure payment with Paystack</strong>
                 <p>

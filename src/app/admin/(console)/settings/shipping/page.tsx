@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { useDemo } from "@/lib/store";
 import { api } from "@/lib/api-client";
@@ -75,6 +76,14 @@ export default function Shipping() {
   return (
     <>
       <h1>Delivery zones</h1>
+      <p>
+        <Link
+          className="admin-btn primary"
+          href="/admin/settings/delivery-rates"
+        >
+          Manage state and city rate cards
+        </Link>
+      </p>
       <p>
         Checkout uses active zones only. An unsupported location requires a
         delivery quotation before payment.

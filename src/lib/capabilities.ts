@@ -128,6 +128,7 @@ const ADMIN_ROUTE_CAPABILITIES: Array<
 > = [
   ["/admin/vendors/new", "vendors.write"],
   ["/admin/settings/team", "team.manage"],
+  ["/admin/settings/delivery-rates", "shipping.write"],
   ["/admin/settings/shipping", "shipping.write"],
   ["/admin/settings/payments", "settings.manage"],
   ["/admin/settings/advanced", "settings.manage"],
