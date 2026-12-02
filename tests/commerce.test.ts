@@ -865,6 +865,9 @@ describe("authentication and assistant", () => {
       ],
     });
     expect(correction.text).toContain("Food & Eatery");
+    expect("productIds" in correction).toBe(true);
+    if (!("productIds" in correction))
+      throw new Error("Expected a catalogue response with product IDs.");
     expect(correction.productIds).toContain(food.id);
 
     const streamed = await chatResponse(null, {
